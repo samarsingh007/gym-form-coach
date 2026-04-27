@@ -6,7 +6,6 @@ import queue
 import time
 import json
 import os
-from collections import deque
 from datetime import datetime
 
 # ── MODEL ─────────────────────────────────────────────────────────────────────
@@ -51,13 +50,13 @@ def speak(msg):
 class TemporalSmoother:
     """Outlier-rejecting EMA smoother for joint angle time series.
 
-    Single-frame pose estimation errors in gym conditions (baggy clothing,
-    partial occlusion, fluorescent lighting) produce angle spikes. This class
-    maintains a sliding window and discards frames that deviate more than
-    `outlier_thresh` degrees from the recent median before applying EMA.
+    Single-frame pose estimation errors produce instantaneous angle spikes.
+    This class rejects frames where the raw angle jumps more than
+    `outlier_thresh` degrees from the current EMA in a single frame —
+    catching true spikes without ever rejecting sustained movement like a
+    squat descent (which changes ~2-3°/frame, well under the threshold).
     """
-    def __init__(self, window=7, alpha=0.35, outlier_thresh=25.0):
-        self.buf = deque(maxlen=window)
+    def __init__(self, alpha=0.6, outlier_thresh=30.0):
         self.alpha = alpha
         self.outlier_thresh = outlier_thresh
         self.value = None
@@ -65,17 +64,14 @@ class TemporalSmoother:
     def update(self, raw):
         if raw is None:
             return self.value
-        if len(self.buf) >= 3:
-            median = float(np.median(self.buf))
-            if abs(raw - median) > self.outlier_thresh:
-                return self.value  # reject outlier, return last good value
-        self.buf.append(raw)
+        # Reject only single-frame spikes, not sustained movement
+        if self.value is not None and abs(raw - self.value) > self.outlier_thresh:
+            return self.value
         self.value = raw if self.value is None else \
                      self.alpha * raw + (1 - self.alpha) * self.value
         return self.value
 
     def reset(self):
-        self.buf.clear()
         self.value = None
 
 # ── GEOMETRY ──────────────────────────────────────────────────────────────────
